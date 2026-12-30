@@ -28,9 +28,10 @@
     <p>待機室的迪斯可舞池練習。<br>音符落到底線時按鍵:<b>D F J K</b>(手機直接點下方四格)。<br>沒有失敗,放鬆跟著節奏走就好。<br>原創音樂,A=432Hz 調音,約 100 BPM。</p>
     <p style="font-size:12px">想用自己的歌:選本機音檔並填 BPM(音檔只在你的瀏覽器播放,不會上傳)<br>
       <input type="file" id="file" accept="audio/*"> BPM <input type="number" id="bpm" value="100" min="60" max="200" style="width:56px"> 偏移秒 <input type="number" id="off" value="0" step="0.05" style="width:56px"></p>
+    <p>主題 <select id="theme"></select></p>
     <div>
       <button id="go">開始</button>
-      <button id="slow" class="alt">慢速模式 80 BPM</button>
+      <button id="slow" class="alt">慢速模式 (80%)</button>
     </div>
   </div>
 </div>
@@ -38,7 +39,7 @@
 (() => {
   const cv = document.getElementById('c'), ctx = cv.getContext('2d');
   const $ = id => document.getElementById(id);
-  const LANES = 4, KEYS = ['d','f','j','k'], COLORS = ['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'];
+  const LANES = 4, KEYS = ['d','f','j','k']; let COLORS = ['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'];
   let W, H, DPR;
   function resize(){ DPR = Math.min(devicePixelRatio||1,2); W = cv.clientWidth; H = cv.clientHeight; cv.width = W*DPR; cv.height = H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
   addEventListener('resize', resize); resize();
@@ -46,9 +47,16 @@
   // ---------- audio (A4 = 432Hz) ----------
   let custom = null, ac, master, bpm = 100, beat = 0.6, startT = 0, running = false;
   const hz = m => 432 * Math.pow(2, (m - 69) / 12);
-  // Fmaj7 - Em7 - Dm7 - G7 (one bar each, 4 beats), original city-pop-ish loop
-  const CHORDS = [[53,57,60,64],[52,55,59,62],[50,53,57,60],[43,50,53,59]];
-  const BASS = [41,40,38,43];
+  // Original synth styles inspired by ARAM Mayhem headliner moods (no Riot audio included).
+  const THEMES = {
+    groove:{name:'Space Groove 迪斯可',bpm:100,chords:[[53,57,60,64],[52,55,59,62],[50,53,57,60],[43,50,53,59]],bass:[41,40,38,43],wave:'sawtooth',lead:'square',cols:['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'],bg:['#1d0f3a','#3a1252']},
+    cafe:{name:'Cafe Cuties 咖啡廳',bpm:92,chords:[[60,64,67,71],[57,60,64,67],[53,57,60,64],[55,59,62,65]],bass:[48,45,41,43],wave:'triangle',lead:'sine',cols:['#ffb3c7','#ffe0a3','#b5f0d0','#c9b8ff'],bg:['#3a2030','#5a3040']},
+    bit:{name:'Bit Rush 街機',bpm:128,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[55,59,62,65]],bass:[45,41,36,43],wave:'square',lead:'square',cols:['#5fff9d','#ffee5f','#5fb8ff','#ff5f7a'],bg:['#071a2a','#12304a']},
+    kda:{name:'K/DA 流行',bpm:112,chords:[[57,60,64,67],[55,59,62,66],[53,57,60,64],[52,56,59,62]],bass:[45,43,41,40],wave:'sawtooth',lead:'sawtooth',cols:['#ff4fa0','#ffc34f','#4fe0ff','#b04fff'],bg:['#200a2a','#481048']},
+    jazz:{name:'Debonair 爵士',bpm:84,chords:[[53,57,60,64],[50,53,57,60],[55,59,62,65],[48,52,55,59]],bass:[41,38,43,36],wave:'triangle',lead:'sine',cols:['#f0b060','#d07a5a','#a0c0d0','#e0d090'],bg:['#1a1410','#3a2a1e']},
+    synthwave:{name:'Command Line 合成波',bpm:108,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[52,55,59,62]],bass:[45,41,36,40],wave:'sawtooth',lead:'square',cols:['#ff2a9a','#ffb02a','#2ae0ff','#7a5fff'],bg:['#0b0620','#2a0a46']}
+  };
+  let TH = THEMES.groove, CHORDS = TH.chords, BASS = TH.bass;
 
   function env(g, t, a, d, peak){ g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+a); g.gain.exponentialRampToValueAtTime(0.0001,t+a+d); }
   function tone(type, f, t, dur, peak, dest){
@@ -82,13 +90,13 @@
       if(b%2===1) clap(bt);
       hat(bt + beat/2, true); hat(bt, false);
       // disco bass: root octave bounce on the off-beats
-      tone('sawtooth', hz(BASS[c]), bt, beat*0.4, 0.22);
-      tone('sawtooth', hz(BASS[c]+12), bt+beat/2, beat*0.3, 0.16);
+      tone(TH.wave, hz(BASS[c]), bt, beat*0.4, 0.22);
+      tone(TH.wave, hz(BASS[c]+12), bt+beat/2, beat*0.3, 0.16);
     }
     // warm chord stabs on the "and" of 2 and 4
     [1.5,3.5].forEach(b => CHORDS[c].forEach(n => tone('triangle', hz(n+12), t+b*beat, beat*0.6, 0.07)));
     // simple lead hook, chord tones, plays on the 2nd bar of each pair
-    if(bar%2===1){ const ch = CHORDS[c]; [0,1,2.5,3].forEach((b,i) => tone('square', hz(ch[(i*2)%4]+24), t+b*beat, beat*0.35, 0.05)); }
+    if(bar%2===1){ const ch = CHORDS[c]; [0,1,2.5,3].forEach((b,i) => tone(TH.lead, hz(ch[(i*2)%4]+24), t+b*beat, beat*0.35, 0.05)); }
   }
 
   // ---------- chart (generated per bar, one note per beat, some off-beat) ----------
@@ -147,8 +155,12 @@
   const latency = 0.03; // small output-latency fudge
   addEventListener('keydown', e => { if(e.repeat) return; const i=KEYS.indexOf(e.key.toLowerCase()); if(i>=0) press(i); });
   cv.addEventListener('pointerdown', e => { const r=cv.getBoundingClientRect(); if(e.clientY-r.top < H*0.55) return; press(Math.min(LANES-1,Math.floor((e.clientX-r.left)/r.width*LANES))); });
-  $('go').onclick = () => start(100);
-  $('slow').onclick = () => start(80);
+  const sel = $('theme');
+  for(const k in THEMES){ const o=document.createElement('option'); o.value=k; o.textContent=THEMES[k].name+' · '+THEMES[k].bpm+' BPM'; sel.appendChild(o); }
+  function applyTheme(){ TH=THEMES[sel.value]; CHORDS=TH.chords; BASS=TH.bass; COLORS=TH.cols; $('bpm').value=TH.bpm; }
+  sel.onchange = applyTheme; applyTheme();
+  $('go').onclick = () => start(TH.bpm);
+  $('slow').onclick = () => start(Math.round(TH.bpm*0.8));
 
   // ---------- render ----------
   function update(){
@@ -167,7 +179,7 @@
   function draw(now){
     const bt = (now - startT)/beat, pulse = 1 - (bt - Math.floor(bt));
     // background gradient + disco ball
-    const g = ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,'#1d0f3a'); g.addColorStop(1,'#3a1252');
+    const g = ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,TH.bg[0]); g.addColorStop(1,TH.bg[1]);
     ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
     const bx=W/2, by=H*0.16, br=26+ball*18+pulse*4;
     ctx.fillStyle='#e9e4ff'; ctx.beginPath(); ctx.arc(bx,by,br,0,7); ctx.fill();
