@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Groove Lobby · 待機室舞池練習</title>
+<style>
+  html,body{margin:0;height:100%;background:#120a22;color:#f4e9ff;font-family:system-ui,"Noto Sans TC",sans-serif;overflow:hidden}
+  #wrap{position:relative;max-width:480px;height:100%;margin:0 auto}
+  canvas{width:100%;height:100%;display:block}
+  #ui{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;background:rgba(18,10,34,.86);padding:24px;box-sizing:border-box}
+  #ui.hide{display:none}
+  h1{margin:0;font-size:28px;letter-spacing:2px;background:linear-gradient(90deg,#ff5fd2,#5ff3ff);-webkit-background-clip:text;color:transparent}
+  p{margin:0;opacity:.8;font-size:14px;line-height:1.6}
+  button{font:inherit;border:0;border-radius:999px;padding:12px 28px;margin:4px;color:#120a22;background:linear-gradient(90deg,#ff5fd2,#5ff3ff);font-weight:700;cursor:pointer}
+  button.alt{background:#2a1c47;color:#f4e9ff}
+  #hud{position:absolute;top:10px;left:0;right:0;display:flex;justify-content:space-between;padding:0 16px;font-size:14px;pointer-events:none;opacity:.9}
+  #pp{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#120a22;padding:20px;box-sizing:border-box;text-align:center}
+  #pp.show{display:flex}
+  #pk{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%}
+  #pk button{padding:14px 0;border-radius:12px;font-size:18px}
+  #pk button.black{background:#2a1c47;color:#f4e9ff}
+  #ppmsg{min-height:28px;font-size:20px;font-weight:700}
+  #judge{position:absolute;top:42%;left:0;right:0;text-align:center;font-size:30px;font-weight:800;pointer-events:none;opacity:0;text-shadow:0 0 14px currentColor}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="hud"><span id="score">分數 0</span><span id="combo"></span><span id="acc">準度 --</span></div>
+  <div id="judge"></div>
+  <div id="pp">
+    <h1>絕對音準</h1>
+    <p>聽單音,選出音名(A4 = 432Hz 調音)。不給參考音。</p>
+    <p><label><input type="checkbox" id="ppwhite" checked> 只考白鍵</label> <label><input type="checkbox" id="ppoct"> 隨機八度</label></p>
+    <div id="ppmsg">按「播放」開始</div>
+    <div id="pk"></div>
+    <div><button id="ppplay">播放 / 重聽</button><button id="ppback" class="alt">返回</button></div>
+    <p id="ppstat">連對 0 · 正確率 --</p>
+  </div>
+  <div id="ui">
+    <h1>GROOVE LOBBY</h1>
+    <p>待機室的迪斯可舞池練習。<br>音符落到底線時按鍵:<b>D F J K</b>(手機直接點下方四格)。<br>沒有失敗,放鬆跟著節奏走就好。<br>原創音樂,A=432Hz 調音,約 100 BPM。</p>
+    <p style="font-size:12px">想用自己的歌:選本機音檔並填 BPM(音檔只在你的瀏覽器播放,不會上傳)<br>
+      <input type="file" id="file" accept="audio/*"> BPM <input type="number" id="bpm" value="100" min="60" max="200" style="width:56px"> 偏移秒 <input type="number" id="off" value="0" step="0.05" style="width:56px"></p>
+    <p>主題 <select id="theme"></select></p>
+    <div>
+      <button id="go">開始</button>
+      <button id="ppbtn" class="alt">絕對音準練習</button>
+      <button id="slow" class="alt">慢速模式 (80%)</button>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const LANES = 4, KEYS = ['d','f','j','k']; let COLORS = ['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'];
+  let W, H, DPR;
+  function resize(){ DPR = Math.min(devicePixelRatio||1,2); W = cv.clientWidth; H = cv.clientHeight; cv.width = W*DPR; cv.height = H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
+  addEventListener('resize', resize); resize();
+
+  // ---------- audio (A4 = 432Hz) ----------
+  let custom = null, ac, master, bpm = 100, beat = 0.6, startT = 0, running = false;
+  const hz = m => 432 * Math.pow(2, (m - 69) / 12);
+  // Original synth styles inspired by ARAM Mayhem headliner moods (no Riot audio included).
+  const THEMES = {
+    groove:{name:'Space Groove 迪斯可',bpm:100,chords:[[53,57,60,64],[52,55,59,62],[50,53,57,60],[43,50,53,59]],bass:[41,40,38,43],wave:'sawtooth',lead:'square',cols:['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'],bg:['#1d0f3a','#3a1252']},
+    cafe:{name:'Cafe Cuties 咖啡廳',bpm:92,chords:[[60,64,67,71],[57,60,64,67],[53,57,60,64],[55,59,62,65]],bass:[48,45,41,43],wave:'triangle',lead:'sine',cols:['#ffb3c7','#ffe0a3','#b5f0d0','#c9b8ff'],bg:['#3a2030','#5a3040']},
+    bit:{name:'Bit Rush 街機',bpm:128,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[55,59,62,65]],bass:[45,41,36,43],wave:'square',lead:'square',cols:['#5fff9d','#ffee5f','#5fb8ff','#ff5f7a'],bg:['#071a2a','#12304a']},
+    kda:{name:'K/DA 流行',bpm:112,chords:[[57,60,64,67],[55,59,62,66],[53,57,60,64],[52,56,59,62]],bass:[45,43,41,40],wave:'sawtooth',lead:'sawtooth',cols:['#ff4fa0','#ffc34f','#4fe0ff','#b04fff'],bg:['#200a2a','#481048']},
+    jazz:{name:'Debonair 爵士',bpm:84,chords:[[53,57,60,64],[50,53,57,60],[55,59,62,65],[48,52,55,59]],bass:[41,38,43,36],wave:'triangle',lead:'sine',cols:['#f0b060','#d07a5a','#a0c0d0','#e0d090'],bg:['#1a1410','#3a2a1e']},
+    synthwave:{name:'Command Line 合成波',bpm:108,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[52,55,59,62]],bass:[45,41,36,40],wave:'sawtooth',lead:'square',cols:['#ff2a9a','#ffb02a','#2ae0ff','#7a5fff'],bg:['#0b0620','#2a0a46']}
+  };
+  let TH = THEMES.groove, CHORDS = TH.chords, BASS = TH.bass;
+
+  function env(g, t, a, d, peak){ g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+a); g.gain.exponentialRampToValueAtTime(0.0001,t+a+d); }
+  function tone(type, f, t, dur, peak, dest){
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f; o.connect(g); g.connect(dest||master);
+    env(g,t,0.01,dur,peak); o.start(t); o.stop(t+dur+0.05);
+  }
+  function kick(t){
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.setValueAtTime(140,t); o.frequency.exponentialRampToValueAtTime(40,t+0.12);
+    o.connect(g); g.connect(master); env(g,t,0.003,0.2,0.9); o.start(t); o.stop(t+0.3);
+  }
+  let noiseBuf;
+  function hat(t, open){
+    if(!noiseBuf){ noiseBuf = ac.createBuffer(1, ac.sampleRate*0.3, ac.sampleRate); const d = noiseBuf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; }
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 7000;
+    s.connect(f); f.connect(g); g.connect(master); env(g,t,0.002,open?0.18:0.05,0.18); s.start(t); s.stop(t+0.3);
+  }
+  function clap(t){
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf || (hat(t,false), noiseBuf); f.type='bandpass'; f.frequency.value=1800;
+    s.connect(f); f.connect(g); g.connect(master); env(g,t,0.002,0.12,0.3); s.start(t); s.stop(t+0.2);
+  }
+  // schedule one bar (4 beats) starting at time t
+  function scheduleBar(t, bar){
+    const c = bar % 4;
+    for(let b=0;b<4;b++){
+      const bt = t + b*beat;
+      kick(bt);
+      if(b%2===1) clap(bt);
+      hat(bt + beat/2, true); hat(bt, false);
+      // disco bass: root octave bounce on the off-beats
+      tone(TH.wave, hz(BASS[c]), bt, beat*0.4, 0.22);
+      tone(TH.wave, hz(BASS[c]+12), bt+beat/2, beat*0.3, 0.16);
+    }
+    // warm chord stabs on the "and" of 2 and 4
+    [1.5,3.5].forEach(b => CHORDS[c].forEach(n => tone('triangle', hz(n+12), t+b*beat, beat*0.6, 0.07)));
+    // simple lead hook, chord tones, plays on the 2nd bar of each pair
+    if(bar%2===1){ const ch = CHORDS[c]; [0,1,2.5,3].forEach((b,i) => tone(TH.lead, hz(ch[(i*2)%4]+24), t+b*beat, beat*0.35, 0.05)); }
+  }
+
+  // ---------- chart (generated per bar, one note per beat, some off-beat) ----------
+  const notes = []; // {t, lane, hit, judged}
+  let nextBar = 0, barDur = 0;
+  function chartBar(t, bar){
+    const pat = [[0,2,1,3],[1,3,0,2],[2,0,3,1],[3,1,2,0]][bar%4];
+    for(let b=0;b<4;b++){
+      if(bar < 1 && b%2) continue; // gentle intro
+      notes.push({t: t + b*beat, lane: pat[b], hit:false, judged:false});
+      if(bar >= 4 && b===3) notes.push({t: t + (b+0.5)*beat, lane: (pat[b]+2)%4, hit:false, judged:false});
+    }
+  }
+
+  // ---------- game state ----------
+  let score=0, combo=0, best=0, hits=0, total=0, lastJudge='', judgeT=0, judgeCol='#fff', flash=[0,0,0,0], ball=0;
+  const WIN = {perfect:0.06, great:0.11, ok:0.18};
+  const LOOKAHEAD = 2.2; // seconds visible
+
+  async function start(b){
+    bpm = b; beat = 60/bpm; barDur = beat*4;
+    if(!ac){ ac = new (window.AudioContext||window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.7; master.connect(ac.destination); }
+    await ac.resume();
+    const f = $('file').files[0];
+    custom = null;
+    if(f){ try{ custom = await ac.decodeAudioData(await f.arrayBuffer()); bpm = +$('bpm').value||100; beat = 60/bpm; barDur = beat*4; }catch(e){ alert('音檔無法解碼,改用內建原創音樂'); } }
+    notes.length = 0; score=combo=best=hits=total=0; nextBar=0; ball=0;
+    startT = ac.currentTime + 0.5 + (custom ? Math.max(0,+$('off').value||0) : 0); running = true;
+    if(custom){ const src = ac.createBufferSource(); src.buffer = custom; src.connect(master); src.start(ac.currentTime + 0.5); }
+    $('ui').classList.add('hide'); update();
+  }
+  function pump(){
+    // keep ~2 bars scheduled ahead
+    while(startT + nextBar*barDur < ac.currentTime + barDur*2){
+      const t = startT + nextBar*barDur;
+      if(!custom) scheduleBar(t, nextBar); chartBar(t + barDur, nextBar); // chart lags one bar behind audio so notes line up with the groove
+      nextBar++;
+    }
+  }
+  function showJudge(txt,col){ lastJudge=txt; judgeCol=col; judgeT=performance.now(); const j=$('judge'); j.textContent=txt; j.style.color=col; }
+  function press(lane){
+    if(!running) return;
+    flash[lane]=1;
+    const now = ac.currentTime - latency;
+    let bestN=null, bd=9;
+    for(const n of notes){ if(n.judged||n.lane!==lane) continue; const d=Math.abs(n.t-now); if(d<bd){bd=d;bestN=n;} }
+    if(!bestN || bd>WIN.ok) return;
+    bestN.judged=true; bestN.hit=true; hits++; total++;
+    let pts, txt, col;
+    if(bd<=WIN.perfect){pts=300;txt='PERFECT';col='#5ff3ff';}
+    else if(bd<=WIN.great){pts=200;txt='GREAT';col='#ffd35f';}
+    else {pts=100;txt='OK';col='#ff9ad9';}
+    combo++; best=Math.max(best,combo); score += pts + Math.min(combo,50)*2; ball=Math.min(1,ball+0.06);
+    showJudge(txt,col);
+  }
+  const latency = 0.03; // small output-latency fudge
+  addEventListener('keydown', e => { if(e.repeat) return; const i=KEYS.indexOf(e.key.toLowerCase()); if(i>=0) press(i); });
+  cv.addEventListener('pointerdown', e => { const r=cv.getBoundingClientRect(); if(e.clientY-r.top < H*0.55) return; press(Math.min(LANES-1,Math.floor((e.clientX-r.left)/r.width*LANES))); });
+  // ---------- perfect pitch trainer ----------
+  const NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'], WHITE=[0,2,4,5,7,9,11];
+  let ppNote=null, ppAns=false, ppStreak=0, ppRight=0, ppTotal=0;
+  const pk=$('pk');
+  NAMES.forEach((n,i)=>{ const b=document.createElement('button'); b.textContent=n; if(WHITE.indexOf(i)<0) b.className='black'; b.onclick=()=>ppGuess(i); pk.appendChild(b); });
+  function ppAudio(){ if(!ac){ ac=new (window.AudioContext||window.webkitAudioContext)(); master=ac.createGain(); master.gain.value=0.7; master.connect(ac.destination);} return ac.resume(); }
+  function ppSound(){ const t=ac.currentTime+0.05; tone('sine',hz(ppNote),t,1.4,0.5); tone('sine',hz(ppNote)*2,t,1.0,0.08); }
+  function ppNew(){
+    const pool=$('ppwhite').checked?WHITE:NAMES.map((_,i)=>i);
+    const pc=pool[Math.floor(Math.random()*pool.length)], oct=$('ppoct').checked?3+Math.floor(Math.random()*3):4;
+    ppNote=12*(oct+1)+pc; ppAns=false; $('ppmsg').textContent='這是哪個音?'; ppSound();
+  }
+  function ppGuess(i){
+    if(ppNote===null||ppAns) return; ppAns=true; ppTotal++;
+    const ok=(ppNote%12)===i;
+    if(ok){ ppRight++; ppStreak++; } else ppStreak=0;
+    $('ppmsg').textContent=ok?'✔ '+NAMES[i]:'✘ 答案是 '+NAMES[ppNote%12];
+    $('ppstat').textContent='連對 '+ppStreak+' · 正確率 '+Math.round(ppRight/ppTotal*100)+'%';
+    setTimeout(ppNew, 1100);
+  }
+  $('ppbtn').onclick=async()=>{ await ppAudio(); $('ui').classList.add('hide'); $('pp').classList.add('show'); ppNote=null; };
+  $('ppplay').onclick=async()=>{ await ppAudio(); if(ppNote===null||ppAns) ppNew(); else ppSound(); };
+  $('ppback').onclick=()=>{ $('pp').classList.remove('show'); $('ui').classList.remove('hide'); };
+  const sel = $('theme');
+  for(const k in THEMES){ const o=document.createElement('option'); o.value=k; o.textContent=THEMES[k].name+' · '+THEMES[k].bpm+' BPM'; sel.appendChild(o); }
+  function applyTheme(){ TH=THEMES[sel.value]; CHORDS=TH.chords; BASS=TH.bass; COLORS=TH.cols; $('bpm').value=TH.bpm; }
+  sel.onchange = applyTheme; applyTheme();
+  $('go').onclick = () => start(TH.bpm);
+  $('slow').onclick = () => start(Math.round(TH.bpm*0.8));
+
+  // ---------- render ----------
+  function update(){
+    if(!running) return;
+    pump();
+    const now = ac.currentTime;
+    for(const n of notes){ if(!n.judged && now - n.t > WIN.ok){ n.judged=true; total++; combo=0; showJudge('miss','#8a7aa8'); } }
+    while(notes.length && notes[0].judged && now-notes[0].t>1) notes.shift();
+    draw(now);
+    $('score').textContent='分數 '+score;
+    $('combo').textContent = combo>1 ? combo+' 連擊' : '';
+    $('acc').textContent = '準度 ' + (total? Math.round(hits/total*100)+'%' : '--');
+    const age = performance.now()-judgeT; $('judge').style.opacity = Math.max(0,1-age/500);
+    requestAnimationFrame(update);
+  }
+  function draw(now){
+    const bt = (now - startT)/beat, pulse = 1 - (bt - Math.floor(bt));
+    // background gradient + disco ball
+    const g = ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,TH.bg[0]); g.addColorStop(1,TH.bg[1]);
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    const bx=W/2, by=H*0.16, br=26+ball*18+pulse*4;
+    ctx.fillStyle='#e9e4ff'; ctx.beginPath(); ctx.arc(bx,by,br,0,7); ctx.fill();
+    ctx.strokeStyle='rgba(120,100,180,.7)'; ctx.lineWidth=1;
+    for(let i=-3;i<=3;i++){ ctx.beginPath(); ctx.moveTo(bx+i*br/3.2,by-br); ctx.lineTo(bx+i*br/3.2,by+br); ctx.stroke(); }
+    // dance-floor tiles
+    const lw = W/LANES, hitY = H*0.82;
+    for(let l=0;l<LANES;l++){
+      for(let r=0;r<6;r++){
+        const y = H*0.3 + r*(H*0.55/6), on = (l+r+Math.floor(bt))%2;
+        ctx.fillStyle = on ? 'rgba(255,95,210,.10)' : 'rgba(95,243,255,.08)';
+        ctx.fillRect(l*lw+2,y+2,lw-4,H*0.55/6-4);
+      }
+      flash[l]*=0.88;
+      ctx.fillStyle = COLORS[l]; ctx.globalAlpha = 0.25+flash[l]*0.6;
+      ctx.fillRect(l*lw+4,hitY-4,lw-8,10); ctx.globalAlpha=1;
+      ctx.fillStyle='rgba(244,233,255,.7)'; ctx.font='bold 16px system-ui'; ctx.textAlign='center';
+      ctx.fillText(KEYS[l].toUpperCase(), l*lw+lw/2, hitY+34);
+    }
+    // notes
+    for(const n of notes){
+      if(n.judged && n.hit) continue;
+      const dt = n.t - now; if(dt>LOOKAHEAD) continue;
+      const y = hitY - dt/LOOKAHEAD*(hitY-H*0.22), r = 16 + (1-dt/LOOKAHEAD)*6;
+      ctx.globalAlpha = n.judged ? 0.25 : 1;
+      ctx.fillStyle = COLORS[n.lane]; ctx.shadowColor = COLORS[n.lane]; ctx.shadowBlur = 14;
+      ctx.beginPath(); ctx.arc(n.lane*lw+lw/2, y, r, 0, 7); ctx.fill();
+      ctx.shadowBlur=0; ctx.globalAlpha=1;
+    }
+    ctx.textAlign='left';
+  }
+})();
+</script>
+</body>
+</html>
