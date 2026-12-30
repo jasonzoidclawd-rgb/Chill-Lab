@@ -15,6 +15,12 @@
   button{font:inherit;border:0;border-radius:999px;padding:12px 28px;margin:4px;color:#120a22;background:linear-gradient(90deg,#ff5fd2,#5ff3ff);font-weight:700;cursor:pointer}
   button.alt{background:#2a1c47;color:#f4e9ff}
   #hud{position:absolute;top:10px;left:0;right:0;display:flex;justify-content:space-between;padding:0 16px;font-size:14px;pointer-events:none;opacity:.9}
+  #pp{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#120a22;padding:20px;box-sizing:border-box;text-align:center}
+  #pp.show{display:flex}
+  #pk{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%}
+  #pk button{padding:14px 0;border-radius:12px;font-size:18px}
+  #pk button.black{background:#2a1c47;color:#f4e9ff}
+  #ppmsg{min-height:28px;font-size:20px;font-weight:700}
   #judge{position:absolute;top:42%;left:0;right:0;text-align:center;font-size:30px;font-weight:800;pointer-events:none;opacity:0;text-shadow:0 0 14px currentColor}
 </style>
 </head>
@@ -23,6 +29,15 @@
   <canvas id="c"></canvas>
   <div id="hud"><span id="score">分數 0</span><span id="combo"></span><span id="acc">準度 --</span></div>
   <div id="judge"></div>
+  <div id="pp">
+    <h1>絕對音準</h1>
+    <p>聽單音,選出音名(A4 = 432Hz 調音)。不給參考音。</p>
+    <p><label><input type="checkbox" id="ppwhite" checked> 只考白鍵</label> <label><input type="checkbox" id="ppoct"> 隨機八度</label></p>
+    <div id="ppmsg">按「播放」開始</div>
+    <div id="pk"></div>
+    <div><button id="ppplay">播放 / 重聽</button><button id="ppback" class="alt">返回</button></div>
+    <p id="ppstat">連對 0 · 正確率 --</p>
+  </div>
   <div id="ui">
     <h1>GROOVE LOBBY</h1>
     <p>待機室的迪斯可舞池練習。<br>音符落到底線時按鍵:<b>D F J K</b>(手機直接點下方四格)。<br>沒有失敗,放鬆跟著節奏走就好。<br>原創音樂,A=432Hz 調音,約 100 BPM。</p>
@@ -31,6 +46,7 @@
     <p>主題 <select id="theme"></select></p>
     <div>
       <button id="go">開始</button>
+      <button id="ppbtn" class="alt">絕對音準練習</button>
       <button id="slow" class="alt">慢速模式 (80%)</button>
     </div>
   </div>
@@ -155,6 +171,29 @@
   const latency = 0.03; // small output-latency fudge
   addEventListener('keydown', e => { if(e.repeat) return; const i=KEYS.indexOf(e.key.toLowerCase()); if(i>=0) press(i); });
   cv.addEventListener('pointerdown', e => { const r=cv.getBoundingClientRect(); if(e.clientY-r.top < H*0.55) return; press(Math.min(LANES-1,Math.floor((e.clientX-r.left)/r.width*LANES))); });
+  // ---------- perfect pitch trainer ----------
+  const NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'], WHITE=[0,2,4,5,7,9,11];
+  let ppNote=null, ppAns=false, ppStreak=0, ppRight=0, ppTotal=0;
+  const pk=$('pk');
+  NAMES.forEach((n,i)=>{ const b=document.createElement('button'); b.textContent=n; if(WHITE.indexOf(i)<0) b.className='black'; b.onclick=()=>ppGuess(i); pk.appendChild(b); });
+  function ppAudio(){ if(!ac){ ac=new (window.AudioContext||window.webkitAudioContext)(); master=ac.createGain(); master.gain.value=0.7; master.connect(ac.destination);} return ac.resume(); }
+  function ppSound(){ const t=ac.currentTime+0.05; tone('sine',hz(ppNote),t,1.4,0.5); tone('sine',hz(ppNote)*2,t,1.0,0.08); }
+  function ppNew(){
+    const pool=$('ppwhite').checked?WHITE:NAMES.map((_,i)=>i);
+    const pc=pool[Math.floor(Math.random()*pool.length)], oct=$('ppoct').checked?3+Math.floor(Math.random()*3):4;
+    ppNote=12*(oct+1)+pc; ppAns=false; $('ppmsg').textContent='這是哪個音?'; ppSound();
+  }
+  function ppGuess(i){
+    if(ppNote===null||ppAns) return; ppAns=true; ppTotal++;
+    const ok=(ppNote%12)===i;
+    if(ok){ ppRight++; ppStreak++; } else ppStreak=0;
+    $('ppmsg').textContent=ok?'✔ '+NAMES[i]:'✘ 答案是 '+NAMES[ppNote%12];
+    $('ppstat').textContent='連對 '+ppStreak+' · 正確率 '+Math.round(ppRight/ppTotal*100)+'%';
+    setTimeout(ppNew, 1100);
+  }
+  $('ppbtn').onclick=async()=>{ await ppAudio(); $('ui').classList.add('hide'); $('pp').classList.add('show'); ppNote=null; };
+  $('ppplay').onclick=async()=>{ await ppAudio(); if(ppNote===null||ppAns) ppNew(); else ppSound(); };
+  $('ppback').onclick=()=>{ $('pp').classList.remove('show'); $('ui').classList.remove('hide'); };
   const sel = $('theme');
   for(const k in THEMES){ const o=document.createElement('option'); o.value=k; o.textContent=THEMES[k].name+' · '+THEMES[k].bpm+' BPM'; sel.appendChild(o); }
   function applyTheme(){ TH=THEMES[sel.value]; CHORDS=TH.chords; BASS=TH.bass; COLORS=TH.cols; $('bpm').value=TH.bpm; }
