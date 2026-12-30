@@ -21,6 +21,8 @@
   #pk button{padding:14px 0;border-radius:12px;font-size:18px}
   #pk button.black{background:#2a1c47;color:#f4e9ff}
   #ppmsg{min-height:28px;font-size:20px;font-weight:700}
+  #quit{position:absolute;right:8px;bottom:8px;display:none;padding:8px 16px;font-size:13px}
+  button:disabled{opacity:.35;cursor:default}
   #judge{position:absolute;top:42%;left:0;right:0;text-align:center;font-size:30px;font-weight:800;pointer-events:none;opacity:0;text-shadow:0 0 14px currentColor}
 </style>
 </head>
@@ -29,10 +31,11 @@
   <canvas id="c"></canvas>
   <div id="hud"><span id="score">分數 0</span><span id="combo"></span><span id="acc">準度 --</span></div>
   <div id="judge"></div>
+  <button id="quit" class="alt">離開</button>
   <div id="pp">
     <h1>絕對音準</h1>
-    <p>聽單音,選出音名(A4 = 432Hz 調音)。不給參考音。</p>
-    <p><label><input type="checkbox" id="ppwhite" checked> 只考白鍵</label> <label><input type="checkbox" id="ppoct"> 隨機八度</label></p>
+    <p>聽單音,選出音名。不給參考音。</p>
+    <p><label><input type="checkbox" id="ppwhite" checked> 只考白鍵</label> <label><input type="checkbox" id="ppoct"> 隨機八度</label> <label><input type="checkbox" id="pp432"> 改用 A=432(預設 440 標準音高)</label></p>
     <div id="ppmsg">按「播放」開始</div>
     <div id="pk"></div>
     <div><button id="ppplay">播放 / 重聽</button><button id="ppback" class="alt">返回</button></div>
@@ -40,8 +43,9 @@
   </div>
   <div id="ui">
     <h1>GROOVE LOBBY</h1>
-    <p>待機室的迪斯可舞池練習。<br>音符落到底線時按鍵:<b>D F J K</b>(手機直接點下方四格)。<br>沒有失敗,放鬆跟著節奏走就好。<br>原創音樂,A=432Hz 調音,約 100 BPM。</p>
-    <p style="font-size:12px">想用自己的歌:選本機音檔並填 BPM(音檔只在你的瀏覽器播放,不會上傳)<br>
+    <p id="last"></p>
+    <p>待機室的迪斯可舞池練習。<br>音符落到底線時按鍵:<b>D F J K</b>(手機直接點下方四格)。<br>沒有失敗,放鬆跟著節奏走就好。<br>原創音樂,A=432Hz 調音。Esc 或右下角可離開,切到別的視窗會自動暫停。</p>
+    <p style="font-size:12px">想用自己的歌:選本機音檔並填 BPM(音檔只在你的瀏覽器播放,不會上傳,音高和速度維持原樣)<br>
       <input type="file" id="file" accept="audio/*"> BPM <input type="number" id="bpm" value="100" min="60" max="200" style="width:56px"> 偏移秒 <input type="number" id="off" value="0" step="0.05" style="width:56px"></p>
     <p>主題 <select id="theme"></select></p>
     <div>
@@ -62,15 +66,15 @@
 
   // ---------- audio (A4 = 432Hz) ----------
   let custom = null, ac, master, bpm = 100, beat = 0.6, startT = 0, running = false;
-  const hz = m => 432 * Math.pow(2, (m - 69) / 12);
-  // Original synth styles inspired by ARAM Mayhem headliner moods (no Riot audio included).
+  const hz = (m, a4 = 432) => a4 * Math.pow(2, (m - 69) / 12);
+  // Original synth styles.
   const THEMES = {
-    groove:{name:'Space Groove 迪斯可',bpm:100,chords:[[53,57,60,64],[52,55,59,62],[50,53,57,60],[43,50,53,59]],bass:[41,40,38,43],wave:'sawtooth',lead:'square',cols:['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'],bg:['#1d0f3a','#3a1252']},
-    cafe:{name:'Cafe Cuties 咖啡廳',bpm:92,chords:[[60,64,67,71],[57,60,64,67],[53,57,60,64],[55,59,62,65]],bass:[48,45,41,43],wave:'triangle',lead:'sine',cols:['#ffb3c7','#ffe0a3','#b5f0d0','#c9b8ff'],bg:['#3a2030','#5a3040']},
-    bit:{name:'Bit Rush 街機',bpm:128,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[55,59,62,65]],bass:[45,41,36,43],wave:'square',lead:'square',cols:['#5fff9d','#ffee5f','#5fb8ff','#ff5f7a'],bg:['#071a2a','#12304a']},
-    kda:{name:'K/DA 流行',bpm:112,chords:[[57,60,64,67],[55,59,62,66],[53,57,60,64],[52,56,59,62]],bass:[45,43,41,40],wave:'sawtooth',lead:'sawtooth',cols:['#ff4fa0','#ffc34f','#4fe0ff','#b04fff'],bg:['#200a2a','#481048']},
-    jazz:{name:'Debonair 爵士',bpm:84,chords:[[53,57,60,64],[50,53,57,60],[55,59,62,65],[48,52,55,59]],bass:[41,38,43,36],wave:'triangle',lead:'sine',cols:['#f0b060','#d07a5a','#a0c0d0','#e0d090'],bg:['#1a1410','#3a2a1e']},
-    synthwave:{name:'Command Line 合成波',bpm:108,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[52,55,59,62]],bass:[45,41,36,40],wave:'sawtooth',lead:'square',cols:['#ff2a9a','#ffb02a','#2ae0ff','#7a5fff'],bg:['#0b0620','#2a0a46']}
+    groove:{name:'霓虹迪斯可',bpm:100,chords:[[53,57,60,64],[52,55,59,62],[50,53,57,60],[43,50,53,59]],bass:[41,40,38,43],wave:'sawtooth',lead:'square',cols:['#ff5fd2','#ffd35f','#5ff3ff','#9d7bff'],bg:['#1d0f3a','#3a1252']},
+    cafe:{name:'午後咖啡廳',bpm:92,chords:[[60,64,67,71],[57,60,64,67],[53,57,60,64],[55,59,62,65]],bass:[48,45,41,43],wave:'triangle',lead:'sine',cols:['#ffb3c7','#ffe0a3','#b5f0d0','#c9b8ff'],bg:['#3a2030','#5a3040']},
+    bit:{name:'像素街機',bpm:128,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[55,59,62,65]],bass:[45,41,36,43],wave:'square',lead:'square',cols:['#5fff9d','#ffee5f','#5fb8ff','#ff5f7a'],bg:['#071a2a','#12304a']},
+    kda:{name:'電子流行',bpm:112,chords:[[57,60,64,67],[55,59,62,66],[53,57,60,64],[52,56,59,62]],bass:[45,43,41,40],wave:'sawtooth',lead:'sawtooth',cols:['#ff4fa0','#ffc34f','#4fe0ff','#b04fff'],bg:['#200a2a','#481048']},
+    jazz:{name:'深夜爵士',bpm:84,chords:[[53,57,60,64],[50,53,57,60],[55,59,62,65],[48,52,55,59]],bass:[41,38,43,36],wave:'triangle',lead:'sine',cols:['#f0b060','#d07a5a','#a0c0d0','#e0d090'],bg:['#1a1410','#3a2a1e']},
+    synthwave:{name:'合成波',bpm:108,chords:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[52,55,59,62]],bass:[45,41,36,40],wave:'sawtooth',lead:'square',cols:['#ff2a9a','#ffb02a','#2ae0ff','#7a5fff'],bg:['#0b0620','#2a0a46']}
   };
   let TH = THEMES.groove, CHORDS = TH.chords, BASS = TH.bass;
 
@@ -132,23 +136,44 @@
   const WIN = {perfect:0.06, great:0.11, ok:0.18};
   const LOOKAHEAD = 2.2; // seconds visible
 
+  // a new output per session, so leaving cuts everything already scheduled
+  function freshMaster(){
+    if(!ac) ac = new (window.AudioContext||window.webkitAudioContext)();
+    if(master) master.disconnect();
+    master = ac.createGain(); master.gain.value = 0.7; master.connect(ac.destination);
+  }
+  // what the player hears right now, for both drawing and judging
+  const songNow = () => ac.currentTime - (ac.outputLatency || ac.baseLatency || 0);
+  let starting = false, endT = Infinity;
+  function stop(){
+    if(!running) return;
+    running = false; master.disconnect();
+    $('last').textContent = total ? '上一局:分數 '+score+' · 準度 '+Math.round(hits/total*100)+'% · 最高 '+best+' 連擊' : '';
+    $('quit').style.display='none'; $('judge').style.opacity=0; $('ui').classList.remove('hide');
+  }
+  document.addEventListener('visibilitychange', () => { if(running) document.hidden ? ac.suspend() : ac.resume(); });
   async function start(b){
+    if(starting || running) return;
+    starting = true;
+    try { await begin(b); } finally { starting = false; }
+  }
+  async function begin(b){
     bpm = b; beat = 60/bpm; barDur = beat*4;
-    if(!ac){ ac = new (window.AudioContext||window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.7; master.connect(ac.destination); }
-    await ac.resume();
+    freshMaster(); await ac.resume();
     const f = $('file').files[0];
     custom = null;
-    if(f){ try{ custom = await ac.decodeAudioData(await f.arrayBuffer()); bpm = +$('bpm').value||100; beat = 60/bpm; barDur = beat*4; }catch(e){ alert('音檔無法解碼,改用內建原創音樂'); } }
+    if(f){ try{ custom = await ac.decodeAudioData(await f.arrayBuffer()); bpm = Math.min(240,Math.max(40,+$('bpm').value||100)); beat = 60/bpm; barDur = beat*4; }catch(e){ alert('音檔無法解碼,改用內建原創音樂'); } }
     notes.length = 0; score=combo=best=hits=total=0; nextBar=0; ball=0;
     startT = ac.currentTime + 0.5 + (custom ? Math.max(0,+$('off').value||0) : 0); running = true;
     if(custom){ const src = ac.createBufferSource(); src.buffer = custom; src.connect(master); src.start(ac.currentTime + 0.5); }
-    $('ui').classList.add('hide'); update();
+    endT = custom ? ac.currentTime + 0.5 + custom.duration : Infinity;
+    $('ui').classList.add('hide'); $('quit').style.display='block'; update();
   }
   function pump(){
     // keep ~2 bars scheduled ahead
     while(startT + nextBar*barDur < ac.currentTime + barDur*2){
       const t = startT + nextBar*barDur;
-      if(!custom) scheduleBar(t, nextBar); chartBar(t + barDur, nextBar); // chart lags one bar behind audio so notes line up with the groove
+      if(!custom) scheduleBar(t, nextBar); if(t + 2*barDur < endT) chartBar(t + barDur, nextBar); // one bar of count-in before the first note
       nextBar++;
     }
   }
@@ -156,7 +181,7 @@
   function press(lane){
     if(!running) return;
     flash[lane]=1;
-    const now = ac.currentTime - latency;
+    const now = songNow();
     let bestN=null, bd=9;
     for(const n of notes){ if(n.judged||n.lane!==lane) continue; const d=Math.abs(n.t-now); if(d<bd){bd=d;bestN=n;} }
     if(!bestN || bd>WIN.ok) return;
@@ -168,17 +193,17 @@
     combo++; best=Math.max(best,combo); score += pts + Math.min(combo,50)*2; ball=Math.min(1,ball+0.06);
     showJudge(txt,col);
   }
-  const latency = 0.03; // small output-latency fudge
-  addEventListener('keydown', e => { if(e.repeat) return; const i=KEYS.indexOf(e.key.toLowerCase()); if(i>=0) press(i); });
+  addEventListener('keydown', e => { if(e.repeat) return; if(e.key==='Escape') return stop(); const i=KEYS.indexOf(e.key.toLowerCase()); if(i>=0) press(i); });
   cv.addEventListener('pointerdown', e => { const r=cv.getBoundingClientRect(); if(e.clientY-r.top < H*0.55) return; press(Math.min(LANES-1,Math.floor((e.clientX-r.left)/r.width*LANES))); });
   // ---------- perfect pitch trainer ----------
   const NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'], WHITE=[0,2,4,5,7,9,11];
-  let ppNote=null, ppAns=false, ppStreak=0, ppRight=0, ppTotal=0;
+  let ppTimer=0, ppNote=null, ppAns=false, ppStreak=0, ppRight=0, ppTotal=0;
   const pk=$('pk');
   NAMES.forEach((n,i)=>{ const b=document.createElement('button'); b.textContent=n; if(WHITE.indexOf(i)<0) b.className='black'; b.onclick=()=>ppGuess(i); pk.appendChild(b); });
-  function ppAudio(){ if(!ac){ ac=new (window.AudioContext||window.webkitAudioContext)(); master=ac.createGain(); master.gain.value=0.7; master.connect(ac.destination);} return ac.resume(); }
-  function ppSound(){ const t=ac.currentTime+0.05; tone('sine',hz(ppNote),t,1.4,0.5); tone('sine',hz(ppNote)*2,t,1.0,0.08); }
+  function ppAudio(){ freshMaster(); return ac.resume(); }
+  function ppSound(){ const t=ac.currentTime+0.05, f=hz(ppNote,$('pp432').checked?432:440); tone('sine',f,t,1.4,0.5); tone('sine',f*2,t,1.0,0.08); }
   function ppNew(){
+    clearTimeout(ppTimer);
     const pool=$('ppwhite').checked?WHITE:NAMES.map((_,i)=>i);
     const pc=pool[Math.floor(Math.random()*pool.length)], oct=$('ppoct').checked?3+Math.floor(Math.random()*3):4;
     ppNote=12*(oct+1)+pc; ppAns=false; $('ppmsg').textContent='這是哪個音?'; ppSound();
@@ -189,15 +214,17 @@
     if(ok){ ppRight++; ppStreak++; } else ppStreak=0;
     $('ppmsg').textContent=ok?'✔ '+NAMES[i]:'✘ 答案是 '+NAMES[ppNote%12];
     $('ppstat').textContent='連對 '+ppStreak+' · 正確率 '+Math.round(ppRight/ppTotal*100)+'%';
-    setTimeout(ppNew, 1100);
+    ppTimer=setTimeout(ppNew, 1100);
   }
   $('ppbtn').onclick=async()=>{ await ppAudio(); $('ui').classList.add('hide'); $('pp').classList.add('show'); ppNote=null; };
-  $('ppplay').onclick=async()=>{ await ppAudio(); if(ppNote===null||ppAns) ppNew(); else ppSound(); };
-  $('ppback').onclick=()=>{ $('pp').classList.remove('show'); $('ui').classList.remove('hide'); };
+  $('ppplay').onclick=()=>{ if(ppNote===null||ppAns) ppNew(); else ppSound(); };
+  $('ppback').onclick=()=>{ clearTimeout(ppTimer); ppNote=null; $('ppmsg').textContent='按「播放」開始'; master.disconnect(); $('pp').classList.remove('show'); $('ui').classList.remove('hide'); };
   const sel = $('theme');
   for(const k in THEMES){ const o=document.createElement('option'); o.value=k; o.textContent=THEMES[k].name+' · '+THEMES[k].bpm+' BPM'; sel.appendChild(o); }
   function applyTheme(){ TH=THEMES[sel.value]; CHORDS=TH.chords; BASS=TH.bass; COLORS=TH.cols; $('bpm').value=TH.bpm; }
   sel.onchange = applyTheme; applyTheme();
+  $('quit').onclick = stop;
+  $('file').onchange = () => { $('slow').disabled = $('file').files.length > 0; }; // own songs keep their original speed and pitch
   $('go').onclick = () => start(TH.bpm);
   $('slow').onclick = () => start(Math.round(TH.bpm*0.8));
 
@@ -205,7 +232,8 @@
   function update(){
     if(!running) return;
     pump();
-    const now = ac.currentTime;
+    const now = songNow();
+    if(now > endT) return stop();
     for(const n of notes){ if(!n.judged && now - n.t > WIN.ok){ n.judged=true; total++; combo=0; showJudge('miss','#8a7aa8'); } }
     while(notes.length && notes[0].judged && now-notes[0].t>1) notes.shift();
     draw(now);
@@ -223,7 +251,7 @@
     const bx=W/2, by=H*0.16, br=26+ball*18+pulse*4;
     ctx.fillStyle='#e9e4ff'; ctx.beginPath(); ctx.arc(bx,by,br,0,7); ctx.fill();
     ctx.strokeStyle='rgba(120,100,180,.7)'; ctx.lineWidth=1;
-    for(let i=-3;i<=3;i++){ ctx.beginPath(); ctx.moveTo(bx+i*br/3.2,by-br); ctx.lineTo(bx+i*br/3.2,by+br); ctx.stroke(); }
+    for(let i=-3;i<=3;i++){ const dx=i*br/3.2, dy=Math.sqrt(br*br-dx*dx); ctx.beginPath(); ctx.moveTo(bx+dx,by-dy); ctx.lineTo(bx+dx,by+dy); ctx.stroke(); }
     // dance-floor tiles
     const lw = W/LANES, hitY = H*0.82;
     for(let l=0;l<LANES;l++){
